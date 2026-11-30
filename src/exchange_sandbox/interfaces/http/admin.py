@@ -3,24 +3,15 @@
 These exist to make the venue controllable; never expose the sandbox publicly.
 """
 
-from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
 
-from .faults import FaultConfig
-from .state import Sandbox, get_sandbox
+from ...infrastructure.faults import FaultConfig
+from ...state import Sandbox, get_sandbox
+from .schemas import PriceBody, order_to_dict
 
 router = APIRouter(prefix="/admin", tags=["admin"])
-
-
-class PriceBody(BaseModel):
-    instrument: str
-    price: Decimal = Field(gt=0)
-    liquidity: Decimal | None = Field(
-        None, gt=0, description="Max quantity one order can fill per matching pass"
-    )
 
 
 @router.post("/faults")
@@ -40,7 +31,7 @@ async def get_faults(sandbox: Sandbox = Depends(get_sandbox)) -> dict[str, Any]:
 @router.post("/price")
 async def set_price(body: PriceBody, sandbox: Sandbox = Depends(get_sandbox)) -> dict[str, str]:
     """Set the reference price; resting limit orders that cross it are filled."""
-    sandbox.engine.set_price(body.instrument, body.price, body.liquidity)
+    sandbox.service.set_reference_price(body.instrument, body.price, body.liquidity)
     return {"instrument": body.instrument, "reference_price": str(body.price)}
 
 
@@ -54,4 +45,4 @@ async def reset(sandbox: Sandbox = Depends(get_sandbox)) -> dict[str, str]:
 @router.get("/orders")
 async def all_orders(sandbox: Sandbox = Depends(get_sandbox)) -> list[dict[str, Any]]:
     """Every order across all API keys, for asserting on venue-side state."""
-    return [{**o.to_dict(), "owner": o.owner} for o in sandbox.engine.all_orders()]
+    return [{**order_to_dict(o), "owner": o.owner} for o in sandbox.service.all_orders()]

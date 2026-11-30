@@ -1,31 +1,14 @@
 """Public and signed trading routes under ``/api/v1``."""
 
-from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, ConfigDict, Field
 
+from ...state import Sandbox, get_sandbox
 from .auth import signed
-from .engine import OrderRequest
-from .models import OrderType, Side, TimeInForce
-from .state import Sandbox, get_sandbox
+from .schemas import PlaceOrderBody, market_to_dict, order_to_dict
 
 router = APIRouter(prefix="/api/v1")
-
-
-class PlaceOrderBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    instrument: str
-    side: Side
-    type: OrderType
-    quantity: Decimal = Field(gt=0)
-    price: Decimal | None = None
-    time_in_force: TimeInForce = TimeInForce.GTC
-    client_order_id: str | None = Field(
-        None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$"
-    )
 
 
 @router.get("/time")
@@ -35,10 +18,7 @@ async def server_time(sandbox: Sandbox = Depends(get_sandbox)) -> dict[str, int]
 
 @router.get("/instruments")
 async def instruments(sandbox: Sandbox = Depends(get_sandbox)) -> list[dict[str, Any]]:
-    return [
-        {**m.instrument.to_dict(), "reference_price": str(m.price)}
-        for m in sandbox.engine.markets.values()
-    ]
+    return [market_to_dict(m) for m in sandbox.service.markets()]
 
 
 @router.post("/orders")
@@ -49,11 +29,11 @@ async def place_order(
     sandbox: Sandbox = Depends(get_sandbox),
 ) -> dict[str, Any]:
     """Book an order. 201 when created, 200 when a known ``client_order_id`` is replayed."""
-    order, created = sandbox.engine.place(api_key, OrderRequest(**body.model_dump()))
+    order, created = sandbox.service.place(api_key, body.to_command())
     response.status_code = 201 if created else 200
     if not created:
         response.headers["X-Idempotent-Replay"] = "true"
-    return order.to_dict()
+    return order_to_dict(order)
 
 
 # Declared before /orders/{order_id} so "open" is not parsed as an id.
@@ -63,7 +43,7 @@ async def open_orders(
     api_key: str = Depends(signed(weight=3)),
     sandbox: Sandbox = Depends(get_sandbox),
 ) -> list[dict[str, Any]]:
-    return [o.to_dict() for o in sandbox.engine.open_orders(api_key, instrument)]
+    return [order_to_dict(o) for o in sandbox.service.open_orders(api_key, instrument)]
 
 
 @router.get("/orders/by-client-id/{client_order_id}")
@@ -72,7 +52,7 @@ async def order_by_client_id(
     api_key: str = Depends(signed(weight=1)),
     sandbox: Sandbox = Depends(get_sandbox),
 ) -> dict[str, Any]:
-    return sandbox.engine.get_by_client_id(api_key, client_order_id).to_dict()
+    return order_to_dict(sandbox.service.get_by_client_id(api_key, client_order_id))
 
 
 @router.get("/orders/{order_id}")
@@ -81,7 +61,7 @@ async def get_order(
     api_key: str = Depends(signed(weight=1)),
     sandbox: Sandbox = Depends(get_sandbox),
 ) -> dict[str, Any]:
-    return sandbox.engine.get(api_key, order_id).to_dict()
+    return order_to_dict(sandbox.service.get(api_key, order_id))
 
 
 @router.delete("/orders/{order_id}")
@@ -90,4 +70,4 @@ async def cancel_order(
     api_key: str = Depends(signed(weight=1)),
     sandbox: Sandbox = Depends(get_sandbox),
 ) -> dict[str, Any]:
-    return sandbox.engine.cancel(api_key, order_id).to_dict()
+    return order_to_dict(sandbox.service.cancel(api_key, order_id))

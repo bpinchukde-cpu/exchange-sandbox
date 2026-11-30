@@ -7,14 +7,15 @@ Authentication uses query parameters ``api_key``, ``timestamp`` and
 """
 
 import asyncio
-from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from ...domain.events import OrderUpdated
+from ...infrastructure.faults import FaultKind
+from ...state import get_sandbox
 from .auth import check_signature
 from .errors import ApiError
-from .faults import FaultKind
-from .state import get_sandbox
+from .schemas import order_message
 
 router = APIRouter()
 
@@ -46,7 +47,7 @@ async def order_stream(ws: WebSocket) -> None:
     rule = sandbox.faults.pick("WS", ws.url.path)
     limit = rule.after_messages if rule and rule.kind is FaultKind.WS_DISCONNECT else None
 
-    queue = sandbox.engine.subscribe(api_key)
+    queue = sandbox.events.subscribe(api_key)
     try:
         await ws.send_json({"type": "subscribed"})
         pump = asyncio.create_task(_pump(ws, queue, limit))
@@ -58,14 +59,14 @@ async def order_stream(ws: WebSocket) -> None:
     except WebSocketDisconnect:
         pass
     finally:
-        sandbox.engine.unsubscribe(api_key, queue)
+        sandbox.events.unsubscribe(api_key, queue)
 
 
-async def _pump(ws: WebSocket, queue: asyncio.Queue[dict[str, Any]], limit: int | None) -> None:
+async def _pump(ws: WebSocket, queue: asyncio.Queue[OrderUpdated], limit: int | None) -> None:
     sent = 0
     try:
         while limit is None or sent < limit:
-            await ws.send_json(await queue.get())
+            await ws.send_json(order_message(await queue.get()))
             sent += 1
         await ws.close(code=CLOSE_SERVICE_RESTART, reason="injected disconnect")
     except WebSocketDisconnect:

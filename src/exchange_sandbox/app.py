@@ -1,4 +1,4 @@
-"""Application factory."""
+"""Application factory: builds the FastAPI app around a fresh :class:`Sandbox`."""
 
 import time
 from collections.abc import Callable
@@ -7,10 +7,12 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import __version__, admin, api, stream
-from .auth import HEADER_USED_WEIGHT
-from .errors import ApiError, ErrorCode
-from .faults import FaultMiddleware
+from . import __version__
+from .domain.errors import DomainError
+from .interfaces.http import admin, api, stream
+from .interfaces.http.auth import HEADER_USED_WEIGHT
+from .interfaces.http.errors import DOMAIN_ERRORS, ApiError, ErrorCode, from_domain_error
+from .interfaces.http.middleware import FaultMiddleware
 from .state import Sandbox, Settings
 
 
@@ -35,6 +37,13 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         if used is not None:
             headers.setdefault(HEADER_USED_WEIGHT, str(used))
         return JSONResponse(exc.body(), status_code=exc.status, headers=headers)
+
+    async def domain_error(request: Request, exc: Exception) -> JSONResponse:
+        assert isinstance(exc, DomainError)
+        return await api_error(request, from_domain_error(exc))
+
+    for error_type in DOMAIN_ERRORS:
+        app.add_exception_handler(error_type, domain_error)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:

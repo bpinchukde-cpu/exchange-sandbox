@@ -6,7 +6,8 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from exchange_sandbox.faults import ConnectionDropped, FaultConfig, FaultInjector, FaultRule
+from exchange_sandbox.infrastructure.faults import FaultConfig, FaultInjector, FaultRule
+from exchange_sandbox.interfaces.http.middleware import ConnectionDropped
 from helpers import order_body, signed_request
 
 ORDERS = "/api/v1/orders"

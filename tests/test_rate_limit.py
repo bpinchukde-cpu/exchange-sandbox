@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from exchange_sandbox.app import create_app
-from exchange_sandbox.ratelimit import FixedWindowLimiter
+from exchange_sandbox.infrastructure.ratelimit import FixedWindowLimiter
 from exchange_sandbox.state import Settings
 from helpers import FakeClock, signed_request
 

@@ -98,7 +98,7 @@ Admin routes are unauthenticated and never faulted. They exist so tests can
 control the venue. Do not expose the sandbox to untrusted networks.
 
 Error responses look like `{"code": "INVALID_SIGNATURE", "message": "..."}`.
-The codes are listed in [`errors.py`](src/exchange_sandbox/errors.py).
+The codes are listed in [`errors.py`](src/exchange_sandbox/interfaces/http/errors.py).
 
 ### Orders
 
@@ -273,6 +273,43 @@ Orders the stream has never seen and that both opened and closed while it was
 disconnected are not recovered. Call `stream.track(order)` with the result of
 `place_order` so the stream knows about your own orders.
 
+## Architecture
+
+The server follows a small, tactical domain-driven layout. Dependencies point
+inwards only: `interfaces` -> `application` -> `domain`. The `infrastructure`
+package implements the ports that the inner layers declare, and the composition
+root (`state.py`, `app.py`) is the only place that wires concrete adapters
+together. Route handlers receive the wired `Sandbox` from `state.py` through a
+FastAPI dependency.
+
+| Layer            | Holds                                                                       | May import                            |
+|------------------|-----------------------------------------------------------------------------|---------------------------------------|
+| `domain`         | Orders, instruments, markets, matching rules, domain events and errors      | the standard library only             |
+| `application`    | Use cases (`OrderService`), commands, and the ports it needs                | `domain`                              |
+| `infrastructure` | In-memory repositories, the asyncio event bus, rate limiter, fault rules    | `domain`, `application`, libraries    |
+| `interfaces`     | FastAPI routes, signature checks, request and response schemas, HTTP errors | all of the above, FastAPI, `state.py` |
+
+Where each concept lives:
+
+- **Order** is the aggregate root (`domain/model.py`). `Order.create` validates
+  the terms and books it as `NEW`. `transition` and `fill` enforce the state
+  machine, bump `version`, and record an `OrderUpdated` event that holds a
+  snapshot of the order.
+- **Instrument** is a value object that checks quantity steps and price ticks.
+  **Market** pairs it with the current **reference price** and liquidity cap.
+- **Matching** (`domain/matching.py`) is a domain service: reference-price
+  crossing, **time in force** (`GTC`, `IOC`, `POST_ONLY`), market-order expiry
+  and the per-pass liquidity cap that produces partial **fills**.
+- **Client order id** idempotency and conflicts are part of the place-order use
+  case in `application/services.py`, which also publishes the recorded events.
+- Domain code raises `DomainError` subclasses (`domain/errors.py`).
+  `interfaces/http/errors.py` maps them to an HTTP status and an `ErrorCode`.
+- `signing.py` stays at the top level as a shared kernel, because the client
+  uses it too. The client package does not import the server.
+
+`tests/test_architecture.py` parses the domain and application modules and fails
+if they import a web framework, `asyncio`, or an outer layer.
+
 ## Development
 
 ```bash
@@ -287,17 +324,33 @@ runs lint and tests on Python 3.11 and 3.12 and builds the Docker image.
 
 ```
 src/exchange_sandbox/
-  models.py      order model and state machine
-  engine.py      order store, idempotency, matching, event fan-out
-  signing.py     canonical string + HMAC (shared by server and client)
-  auth.py        signature check and rate-limit dependencies
-  ratelimit.py   fixed-window weight limiter
-  faults.py      fault rules, seeded injector, ASGI middleware
-  api.py         /api/v1 routes
-  stream.py      /ws/orders
-  admin.py       /admin routes
-  app.py         application factory
-  client/        resilient REST client and OrderStream
+  domain/
+    model.py         Side, OrderType, TimeInForce, OrderStatus, Instrument, Market, Order
+    events.py        OrderUpdated
+    errors.py        DomainError and its subclasses
+    matching.py      reference-price matching and time-in-force rules
+    repositories.py  order and market repository protocols
+  application/
+    commands.py      PlaceOrder
+    ports.py         EventPublisher and Clock protocols
+    services.py      OrderService: place, cancel, query, reference price, reset
+  infrastructure/
+    memory.py        in-memory order and market repositories
+    event_bus.py     per-key asyncio queues for the order stream
+    ratelimit.py     fixed-window weight limiter
+    faults.py        fault rules and the seeded injector
+  interfaces/http/
+    api.py           /api/v1 routes
+    admin.py         /admin routes
+    stream.py        /ws/orders
+    auth.py          signature check and rate-limit dependencies
+    middleware.py    ASGI middleware that applies HTTP fault rules
+    schemas.py       request bodies and JSON serialisers
+    errors.py        ApiError, ErrorCode, domain error mapping
+  signing.py         canonical string + HMAC (shared by server and client)
+  state.py           settings and the per-app Sandbox (wires the layers)
+  app.py             application factory
+  client/            resilient REST client and OrderStream
 ```
 
 ## Scope

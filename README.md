@@ -1,5 +1,9 @@
 # exchange-sandbox
 
+[![CI](https://github.com/bpinchukde-cpu/exchange-sandbox/actions/workflows/ci.yml/badge.svg)](https://github.com/bpinchukde-cpu/exchange-sandbox/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+
 A local mock trading venue (REST + WebSocket) for integration-testing trading
 clients against failures, plus an async client that shows one way to survive them.
 

@@ -234,7 +234,7 @@ class SandboxClient:
                     delay = _retry_after(resp, default=delay)
                     log.info("order %s throttled, resending in %.2fs", cid, delay)
                     continue
-                if resp.status_code not in RETRYABLE_STATUS:
+                if resp.status_code < 500:  # a refusal; any 5xx may hide a booked order
                     raise last
 
             # Ambiguous outcome: ask the venue before deciding to resend.

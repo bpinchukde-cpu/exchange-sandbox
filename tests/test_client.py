@@ -120,15 +120,17 @@ def test_backoff_is_bounded_full_jitter() -> None:
 # -- ambiguous sends are reconciled, never duplicated ------------------------------
 
 
-async def test_ambiguous_503_is_reconciled_without_resend(
+async def test_ambiguous_5xx_is_reconciled_without_resend(
     client: SandboxClient, http: httpx.AsyncClient, transport: CountingTransport
 ) -> None:
-    await faults(http, {"route": "POST /api/v1/orders", "kind": "ambiguous_accept", "times": 1})
-    order = await place(client)
-    assert order.client_order_id == "cid-1"
-    assert transport.calls[POST_ORDERS] == 1  # found by client id, so not resent
-    assert transport.calls[("GET", "/api/v1/orders/by-client-id/*")] == 1
-    assert len(await venue_orders(http)) == 1
+    rule = {"route": "POST /api/v1/orders", "kind": "ambiguous_accept", "times": 1}
+    for i, status in enumerate((503, 501), start=1):  # 501 is not retryable, the order is booked
+        await faults(http, {**rule, "status": status})
+        order = await place(client, cid=f"cid-{i}")
+        assert order.client_order_id == f"cid-{i}"
+        assert transport.calls[POST_ORDERS] == i  # found by client id, so not resent
+        assert transport.calls[("GET", "/api/v1/orders/by-client-id/*")] == i
+        assert len(await venue_orders(http)) == i
 
 
 async def test_ambiguous_timeout_is_reconciled_without_resend(
@@ -188,17 +190,19 @@ async def test_unreachable_venue_after_ambiguous_send_raises_state_unknown(
 async def test_random_ambiguity_never_creates_duplicates(
     client: SandboxClient, http: httpx.AsyncClient
 ) -> None:
+    rule = {"route": "POST /api/v1/orders", "probability": 0.3}
     await faults(
         http,
-        {"route": "POST /api/v1/orders", "kind": "ambiguous_accept", "probability": 0.3},
-        {"route": "POST /api/v1/orders", "kind": "error", "probability": 0.3},
+        # The second rule is evaluated only once the first has used its budget.
+        {**rule, "kind": "ambiguous_accept", "times": 3},
+        {**rule, "kind": "error"},
         seed=11,
     )
     placed = [await place(client, cid=f"cid-{i}") for i in range(20)]
     orders = await venue_orders(http)
     assert len(orders) == 20
     assert sorted(o["client_order_id"] for o in orders) == sorted(p.client_order_id for p in placed)
-    assert sum((await http.get("/admin/faults")).json()["triggered"]) > 0
+    assert all((await http.get("/admin/faults")).json()["triggered"])
 
 
 async def test_persistent_failures_exhaust_retries(
